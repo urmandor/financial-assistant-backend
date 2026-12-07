@@ -38,7 +38,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --require ./tests/register-typescript.cjs --test ./tests/chat-reliability.test.ts
-      - run: npx --no-install wrangler deploy --config wrangler.production.jsonc --dry-run
+      - run: npx --no-install wrangler deploy --config wrangler.jsonc --dry-run
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 20
     environment: production
     concurrency:
-      group: backend-production
+      group: backend-dev
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v6
@@ -106,8 +106,8 @@ jobs:
             args+=(--include-seed)
           fi
           supabase db push "${args[@]}"
-      - name: Deploy production Worker
+      - name: Deploy backend dev Worker
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx --no-install wrangler deploy --config wrangler.production.jsonc
+        run: npx --no-install wrangler deploy --config wrangler.jsonc

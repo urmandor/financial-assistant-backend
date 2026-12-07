@@ -2,9 +2,9 @@
 
 ## Deployment
 
-- [x] Add GitHub Actions verification and a production Cloudflare Workers deployment workflow.
+- [x] Add GitHub Actions verification and target `financial-assistant-backend-dev` for Cloudflare deployments.
 - [x] Add opt-in Supabase migration deployment and manual seed support.
-- [ ] Configure the hosted repository and production credentials, then verify the first GitHub Actions deployment.
+- [ ] Confirm the GitHub deployment token can edit `financial-assistant-backend-dev` and verify its GitHub Actions deployment.
 - [ ] Verify the versioned Supabase migration history and reviewed seed data before enabling database deployment.
 
 ## Database setup

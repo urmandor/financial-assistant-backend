@@ -23,7 +23,6 @@
   },
   "vars": {
     "FRONTEND_ORIGIN": "https://financial-assistant-frontend.pages.dev,https://financial-assistant-a4x.pages.dev",
-    "QUICKADD_KEY": "optional-shared-secret-for-quick-add",
     "SUPABASE_URL": "https://xlvwliqutbhlgwinnkis.supabase.co"
   },
   "ratelimits": [
