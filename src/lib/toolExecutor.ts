@@ -112,7 +112,7 @@ export async function executeChatToolCalls(params: {
     hasExcludedCalls,
   } = params;
 
-  const { assumptions: assumptions2, adjustments } = chatData;
+  const { assumptions: assumptions2 } = chatData;
   const planRows = planRowsOf(chatData);
   let _baseInputs: any = null;
   const getBaseInputs = async () => {
@@ -127,14 +127,13 @@ export async function executeChatToolCalls(params: {
   let fallbackReply: string | null = null;
 
   const impactCtx = budget.remaining >= 12 ? await beginPlanImpact(functionCalls, getBaseInputs, now) : null;
-  const liveAdjustments = adjustments ?? [];
   const escCalls = functionCalls.filter((fc) => fc.name === "set_escalation_rule");
   const adjCalls = functionCalls.filter((fc) => fc.name === "set_adjustment");
   const bulkEsc = escCalls.length >= 2 && budget.remaining > 2
     ? await bulkSetEscalationRules(supabase, escCalls, userId).catch(() => ({ outputs: new Map(), error: "unconfirmed_bulk_write" }))
     : { outputs: new Map(), error: void 0 };
   const bulkAdj = adjCalls.length >= 1 && budget.remaining > 3
-    ? await bulkSetAdjustments(supabase, adjCalls, assumptions2 ?? [], liveAdjustments, userId).catch(() => ({ outputs: new Map(), error: "unconfirmed_bulk_write" }))
+    ? await bulkSetAdjustments(supabase, adjCalls, assumptions2 ?? []).catch(() => ({ outputs: new Map(), error: "unconfirmed_bulk_write" }))
     : { outputs: new Map(), error: void 0 };
 
   const assumptionKeys = new Set((assumptions2 ?? []).map((a: any) => String(a.key)));

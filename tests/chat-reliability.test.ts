@@ -200,3 +200,32 @@ test("alternating cached reads stop when the graph disables tools", async () => 
   ]);
   assert.match(state.reply, /PKR 500/);
 });
+test("a chat adjustment batch uses one replacement RPC and returns committed ranges", async () => {
+  const { bulkSetAdjustments } = await import("../src/lib/chatBulk");
+  const calls = [
+    { name: "set_adjustment", args: { assumption_key: "rent", mode: "pause", start_month: "2026-11-01" } },
+    { name: "set_adjustment", args: { assumption_key: "rent", mode: "delta", value: -500, start_month: "2026-12-01" } },
+  ];
+  let requests = 0;
+  const supabase = {
+    from() { assert.fail("The adjustment path must use a single RPC"); },
+    async rpc(name, { p_rows }) {
+      requests++;
+      assert.equal(name, "replace_chat_adjustments");
+      assert.equal(p_rows.length, 2);
+      assert.equal(p_rows[0].end_month, "2027-01-01");
+      assert.ok(p_rows.every((row) => !Object.hasOwn(row, "user_id")));
+      return { data: p_rows, error: null };
+    },
+  };
+  const result = await bulkSetAdjustments(supabase, calls, [{ key: "rent", end_month: "2027-01-01" }]);
+  assert.equal(requests, 1);
+  assert.deepEqual(result.outputs.get(calls[0]).output.adjustments_now_on_item.map(({ mode }) => mode), ["pause", "delta"]);
+
+  const failure = await bulkSetAdjustments({
+    ...supabase,
+    rpc: async () => ({ data: null, error: { message: "constraint violation" } }),
+  }, calls, []);
+  assert.equal(failure.outputs.size, 0);
+  assert.equal(failure.error, "constraint violation");
+});

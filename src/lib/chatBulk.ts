@@ -18,7 +18,7 @@ export async function bulkSetEscalationRules(supabase, calls, userId) {
   return { outputs: out };
 }
 var VALID_MODES = ["override", "pause", "delta"];
-export async function bulkSetAdjustments(supabase, calls, assumptions2, adjustments, userId) {
+export async function bulkSetAdjustments(supabase, calls, assumptions2) {
   const out = new Map();
   const plan = [];
   for (const call of calls) {
@@ -31,22 +31,22 @@ export async function bulkSetAdjustments(supabase, calls, assumptions2, adjustme
     if (key && start && !end) end = assumptions2.find((x) => x.key === key)?.end_month ?? "2099-12-01";
     if (!key || !VALID_MODES.includes(mode) || !start || !end) continue;
     if ((mode === "override" || mode === "delta") && (value === null || Number.isNaN(value))) continue;
-    plan.push({ call, row: { assumption_key: key, mode, value, start_month: start, end_month: end, reason: a.reason ? String(a.reason) : null, ...userId ? { user_id: userId } : {} } });
+    plan.push({ call, row: { assumption_key: key, mode, value, start_month: start, end_month: end, reason: a.reason ? String(a.reason) : null } });
   }
   if (plan.length === 0) return { outputs: out };
+  const { data, error } = await supabase.rpc("replace_chat_adjustments", {
+    p_rows: plan.map(({ row }) => row),
+  });
+  if (error || !Array.isArray(data)) return { outputs: out, error: error?.message ?? "Invalid adjustment response" };
+
   for (const p of plan) {
-    const same = (r) => r.assumption_key === p.row.assumption_key && r.mode === p.row.mode && String(r.start_month).slice(0, 10) === p.row.start_month;
-    if (adjustments.some(same)) {
-      const { error: error2 } = await supabase.from("adjustments").delete().eq("assumption_key", p.row.assumption_key).eq("mode", p.row.mode).eq("start_month", p.row.start_month);
-      if (error2) return { outputs: new Map(), error: error2.message };
-      for (let i = adjustments.length - 1; i >= 0; i--) if (same(adjustments[i])) adjustments.splice(i, 1);
-    }
-  }
-  const { error } = await supabase.from("adjustments").insert(plan.map((p) => p.row));
-  if (error) return { outputs: new Map(), error: error.message };
-  for (const p of plan) adjustments.push(p.row);
-  for (const p of plan) {
-    const now = adjustments.filter((r) => r.assumption_key === p.row.assumption_key).sort((x, y) => String(x.start_month) < String(y.start_month) ? -1 : 1).map((r) => ({ mode: r.mode, value: r.value, from: String(r.start_month).slice(0, 7), to: String(r.end_month).slice(0, 7) }));
+    const current = data.filter((row) => row.assumption_key === p.row.assumption_key)
+      .map((row) => ({
+        mode: row.mode,
+        value: row.value,
+        from: String(row.start_month).slice(0, 7),
+        to: String(row.end_month).slice(0, 7),
+      }));
     out.set(p.call, {
       output: {
         success: true,
@@ -56,7 +56,7 @@ export async function bulkSetAdjustments(supabase, calls, assumptions2, adjustme
         start_month: p.row.start_month,
         end_month: p.row.end_month,
         note: "Both months are inclusive. Repeat the exact range back to the user, and check this list covers every month the user asked for.",
-        adjustments_now_on_item: now
+        adjustments_now_on_item: current
       }
     });
   }
