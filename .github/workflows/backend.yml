@@ -1,0 +1,113 @@
+name: Backend CI and deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      include_seed:
+        description: Apply reviewed Supabase seed SQL with pending migrations
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: node --require ./tests/register-typescript.cjs --test ./tests/chat-reliability.test.ts
+      - run: npx --no-install wrangler deploy --config wrangler.production.jsonc --dry-run
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    concurrency:
+      group: backend-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Validate deployment settings
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DEPLOY_SUPABASE: ${{ vars.DEPLOY_SUPABASE }}
+          SUPABASE_CLI_VERSION: ${{ vars.SUPABASE_CLI_VERSION }}
+          INCLUDE_SEED: ${{ inputs.include_seed }}
+        run: |
+          if [[ -z "$CLOUDFLARE_ACCOUNT_ID" || -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo 'Configure Cloudflare deployment credentials in the production environment.' >&2
+            exit 1
+          fi
+          if [[ "$INCLUDE_SEED" == true && "$DEPLOY_SUPABASE" != true ]]; then
+            echo 'Seed execution requires DEPLOY_SUPABASE=true.' >&2
+            exit 1
+          fi
+          if [[ "$DEPLOY_SUPABASE" == true ]] && ! compgen -G 'supabase/migrations/[0-9]*_*.sql' >/dev/null; then
+            echo 'Supabase deployment requires a verified versioned migration history.' >&2
+            exit 1
+          fi
+          if [[ "$DEPLOY_SUPABASE" == true && -z "$SUPABASE_CLI_VERSION" ]]; then
+            echo 'Set SUPABASE_CLI_VERSION to the version used to verify migrations.' >&2
+            exit 1
+          fi
+          if [[ "$INCLUDE_SEED" == true && ! -s supabase/seed.sql ]]; then
+            echo 'Seed execution requires a reviewed supabase/seed.sql.' >&2
+            exit 1
+          fi
+      - uses: supabase/setup-cli@v1
+        if: vars.DEPLOY_SUPABASE == 'true'
+        with:
+          version: ${{ vars.SUPABASE_CLI_VERSION }}
+      - name: Apply Supabase migrations
+        if: vars.DEPLOY_SUPABASE == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+          INCLUDE_SEED: ${{ inputs.include_seed }}
+        run: |
+          if [[ -z "$SUPABASE_ACCESS_TOKEN" || -z "$SUPABASE_DB_PASSWORD" || -z "$SUPABASE_PROJECT_REF" ]]; then
+            echo 'Configure Supabase deployment credentials and project reference.' >&2
+            exit 1
+          fi
+          supabase link --project-ref "$SUPABASE_PROJECT_REF"
+          args=(--linked --yes)
+          if [[ "$INCLUDE_SEED" == true ]]; then
+            args+=(--include-seed)
+          fi
+          supabase db push "${args[@]}"
+      - name: Deploy production Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx --no-install wrangler deploy --config wrangler.production.jsonc

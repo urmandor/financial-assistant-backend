@@ -1,0 +1,9 @@
+export const BUDGET_WARN_PCT = 0.8;
+export const PACE_MIN_DAYS = 4;
+export const STALE_DAYS = 7;
+export const GOAL_DEADLINE_WINDOW_DAYS = 60;
+export const NEGATIVE_BALANCE_HORIZON_MONTHS = 12;
+export const UPCOMING_ONEOFF_DAYS = 60;
+export const DIGEST_PERIOD_DAYS = 7;
+export const DIGEST_TOP_MERCHANTS = 5;
+export const DIGEST_PROJECTION_MONTHS = 3;

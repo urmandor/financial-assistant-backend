@@ -1,0 +1,23 @@
+# ==============================================================
+# Cloudflare Workers Local Development Environment Variables
+# Copy this file to `.dev.vars` and fill in your actual values.
+# Wrangler automatically loads variables from `.dev.vars` in `npm run dev`.
+# ==============================================================
+
+# --- Required: Database (Supabase) ---
+SUPABASE_URL="https://your-project-id.supabase.co"
+SUPABASE_KEY="your-supabase-service-role-or-anon-key"
+
+# --- Required: Authentication ---
+APP_PASSWORD="your-secure-master-password"
+AUTH_SECRET="a-random-secret-string-at-least-32-chars-long"
+
+# --- Required for AI Chat & Expense Extraction ---
+GEMINI_API_KEY="your-google-gemini-api-key"
+
+# --- Optional Secrets ---
+EMAIL_WEBHOOK_SECRET="optional-secret-for-email-webhook"
+QUICKADD_KEY="optional-shared-secret-for-quick-add"
+
+# --- Frontend Origin (Optional override; default is in wrangler.jsonc) ---
+# FRONTEND_ORIGIN="http://localhost:5173"

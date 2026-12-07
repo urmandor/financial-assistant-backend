@@ -1,0 +1,8 @@
+project_id = "financial-assistant-backend"
+
+[db.migrations]
+enabled = true
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
