@@ -38,7 +38,7 @@ app.use(
   cors({
     origin: (origin, c) => [...DEV_ORIGINS, ...parseAllowedOrigins(c.env.FRONTEND_ORIGIN)].includes(origin) ? origin : null,
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type", "Authorization"]
+    allowHeaders: ["Content-Type", "Authorization", "Idempotency-Key"]
   })
 );
 app.use("/api/*", requireAuth);

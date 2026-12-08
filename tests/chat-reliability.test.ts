@@ -271,3 +271,155 @@ test("an unresolved adjustment is reconciled before replay and stops after two w
   assert.equal(result.outputs.size, 0);
   assert.equal(result.error, "unconfirmed_adjustment_write");
 });
+test("POST /api/chat replays completed general requests and recovers pending adjustments", async (context) => {
+  const { Hono } = await import("hono");
+  const { default: chat } = await import("../src/routes/chat");
+  const { chatRequestFingerprint } = await import("../src/lib/chatRequest");
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set("userId", "test-adjustments-user");
+    c.set("token", "test-access-token");
+    await next();
+  });
+  app.route("/api/chat", chat);
+
+  const id = "f5efb8d0-9f3a-4ae4-bc2e-40fff0d553a1";
+  const requestMessage = "Set January rent to 12000";
+  const fingerprint = await chatRequestFingerprint(requestMessage, []);
+  let status = "completed";
+  let adjustmentCommitted = true;
+  context.mock.method(globalThis, "fetch", async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    assert.equal(url.hostname, "example.supabase.co");
+    const args = JSON.parse(init.body);
+    assert.equal(args.p_request_id ?? args.p_operation_id, id);
+    if (status === "unavailable") return Response.json({ code: "PGRST202" }, { status: 404 });
+    if (args.p_request_hash !== fingerprint) return Response.json({ code: "PT409" }, { status: 409 });
+    if (url.pathname.endsWith("/begin_chat_request")) return Response.json({ status, reply: "Original reply" });
+    assert.equal(url.pathname, "/rest/v1/rpc/get_chat_adjustment_request");
+    return Response.json(adjustmentCommitted ? [{
+      assumption_key: "rent", mode: "override", value: 12000,
+      start_month: "2027-01-01", end_month: "2027-01-01",
+    }] : null);
+  });
+  const request = (message: string, key: string = id) => app.request("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+    body: JSON.stringify({ message }),
+  }, { SUPABASE_URL: "https://example.supabase.co", SUPABASE_KEY: "test-key" });
+  const replay = await request(requestMessage);
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).reply, "Original reply");
+  assert.equal((await request("Set January rent to 13000")).status, 409);
+  assert.equal((await request(requestMessage, "bad-key")).status, 400);
+  status = "pending";
+  assert.match((await (await request(requestMessage)).json()).reply, /12,000/);
+  adjustmentCommitted = false;
+  const pending = await request(requestMessage);
+  assert.equal(pending.status, 202);
+  assert.equal((await pending.json()).status, "pending");
+  status = "unavailable";
+  assert.equal((await request(requestMessage)).status, 503);
+});
+
+test("concurrent copies of an ordinary keyed chat request execute once and replay the reply", async (context) => {
+  const { Hono } = await import("hono");
+  const { default: chat } = await import("../src/routes/chat");
+  let executionId: string;
+  let savedReply: string;
+  let modelCalls = 0;
+  const modelStarted = Promise.withResolvers<void>();
+  const finishModel = Promise.withResolvers<void>();
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    c.set("userId", "test-general-chat-user");
+    c.set("token", "test-access-token");
+    await next();
+  });
+  app.route("/api/chat", chat);
+  context.mock.method(globalThis, "fetch", async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname !== "example.supabase.co") {
+      modelCalls++;
+      modelStarted.resolve();
+      await finishModel.promise;
+      return Response.json({ candidates: [{
+        content: { role: "model", parts: [{ text: "Hi, how can I help?" }] },
+        finishReason: "STOP",
+      }] });
+    }
+    const args = JSON.parse(init.body);
+    if (url.pathname.endsWith("/begin_chat_request")) {
+      if (savedReply) return Response.json({ status: "completed", reply: savedReply });
+      if (executionId) return Response.json({ status: "pending" });
+      executionId = args.p_execution_id;
+      return Response.json({ status: "started" });
+    }
+    if (url.pathname.endsWith("/get_chat_adjustment_request")) return Response.json(null);
+    assert.equal(url.pathname, "/rest/v1/rpc/finish_chat_request");
+    assert.equal(args.p_execution_id, executionId);
+    savedReply = args.p_reply;
+    return Response.json(true);
+  });
+  const request = () => app.request("/api/chat", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": "385f0493-a0e3-4db8-b74d-c47e6514f12f",
+    },
+    body: JSON.stringify({ message: "hi" }),
+  }, { SUPABASE_URL: "https://example.supabase.co", SUPABASE_KEY: "test-key", GEMINI_API_KEY: "test-gemini-key" });
+
+  const first = request();
+  await Promise.race([modelStarted.promise, first.then(() => assert.fail("Chat returned before the model started"))]);
+  try {
+    assert.equal((await request()).status, 202);
+  } finally {
+    finishModel.resolve();
+  }
+  const original = await first;
+  assert.equal(original.status, 200);
+  assert.equal((await original.json()).reply, "Hi, how can I help?");
+  assert.deepEqual(await (await request()).json(), { reply: "Hi, how can I help?" });
+  assert.equal(modelCalls, 1);
+});
+
+test("keyed and unkeyed adjustment requests are offered the same tools", async () => {
+  const request = { id: "f5efb8d0-9f3a-4ae4-bc2e-40fff0d553a1", fingerprint: "a".repeat(64) };
+  const offered: string[][] = [];
+  const run = (keyed: boolean) => invokeChatGraph({ userMessage: "Set January rent to 12000", history: [] }, {
+    userId: keyed ? "keyed-user" : "unkeyed-user",
+    now: new Date("2026-12-08T00:00:00Z"),
+    budget: new RequestBudget(),
+    chatRequest: keyed ? request : undefined,
+    supabase: {
+      async rpc(name, args) {
+        if (name === "get_chat_context") return { data: {} };
+        assert.equal(name, "execute_chat_adjustment_request");
+        assert.equal(args.p_operation_id, request.id);
+        assert.equal(args.p_request_hash, request.fingerprint);
+        return { data: args.p_rows };
+      },
+    },
+    genai: {
+      models: { generateContent: async () => ({ text: '{"intents":["plan_op"],"confidence":1}' }) },
+      chats: {
+        create({ config }) {
+          offered.push(config.tools.flatMap(({ functionDeclarations }) => functionDeclarations.map(({ name }) => name)));
+          return { sendMessage: async () => keyed ? ({
+            functionCalls: [{ name: "set_adjustment", args: {
+              assumption_key: "rent", mode: "override", value: 12000,
+              start_month: "2027-01-01", end_month: "2027-01-01",
+            } }],
+          }) : ({ text: "Which adjustment?" }) };
+        },
+      },
+    },
+  });
+  await run(false);
+  const saved = await run(true);
+  assert.deepEqual(offered[0], offered[1]);
+  assert.ok(offered[1].includes("set_budget"));
+  assert.match(saved.reply, /12,000/);
+  assert.equal(saved.toolOutcomes[0].status, "success");
+});

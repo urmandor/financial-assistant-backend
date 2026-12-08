@@ -19,7 +19,7 @@
 
 ## Make mutations safe to resume
 
-Adjustment batches now have a durable operation ID and can recover a lost Supabase response within the same Worker invocation. See the [v007 report](../../reports/v007.md) for scope and remaining verification.
+Chat requests can carry a client request key to replay a saved reply across invocations. Standalone adjustment batches can recover a committed receipt even when the Worker has not saved the reply. Other interrupted writes are held pending. See the [v009 report](../../reports/v009.md) for verification and remaining scope.
 
 - [ ] On resume, execute the exact previously approved tool names and validated arguments from the pending record. Recheck ownership and current domain constraints. Require fresh approval if the action must change.
 - [ ] Give each mutation a stable operation ID with database-enforced uniqueness. Commit the financial write and durable execution outcome in one database transaction, or use an equivalent database-enforced idempotency mechanism. A Supabase PostgreSQL RPC is one implementation option. Verify retries and concurrent resumes cannot duplicate writes, including members of bulk batches.

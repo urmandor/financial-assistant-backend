@@ -18,6 +18,10 @@ import {
   buildUncategorizedBlock,
   summarizeUncategorizedMerchants,
 } from "./chatPrompt";
+import { adjustmentReceipt } from "./chatAdjustmentRequest";
+import type { ChatRequestIdentity } from "./chatRequest";
+import { bulkSetAdjustments } from "./chatBulk";
+import { invalidateUserCache } from "./userCache";
 import { validateChatToolCalls, type ChatToolset } from "./chatToolValidation";
 import type {
   BatchApprovalEvaluation,
@@ -43,6 +47,7 @@ export type ChatGraphRuntime = {
   now: Date;
   budget: RequestBudget;
   readResults?: Map<string, { output: unknown }>;
+  chatRequest?: ChatRequestIdentity;
 };
 
 const ChatGraphState = Annotation.Root({
@@ -525,6 +530,7 @@ function buildCompiledChatGraph() {
       state.offeredTools ?? [],
       state.agentSteps
     );
+    const runtime = getRuntime(config);
     const remainingCalls = Math.max(0, MAX_TOOL_CALLS - state.toolOutcomes.length);
     const calls = valid.slice(0, remainingCalls);
     const capped: ChatToolOutcome[] = valid.slice(remainingCalls).map(({ callId, name }) => ({
@@ -547,7 +553,6 @@ function buildCompiledChatGraph() {
     }
 
     const t0 = Date.now();
-    const runtime = getRuntime(config);
     // Evaluate risk assessment (Phase 3 will pause with interrupt() when requiresBatchApproval)
     const approvalEvaluation = evaluateBatchApproval(calls);
 
@@ -582,6 +587,39 @@ function buildCompiledChatGraph() {
           ...(missing.has("people") || missing.has("transactions") ? { taggedRows: extraData.taggedRows } : {}),
         };
       }
+    }
+
+    if (runtime.chatRequest && excluded.length === 0 && state.toolOutcomes.length === 0 &&
+      calls.every((call) => call.name === "set_adjustment")) {
+      runtime.readResults?.clear();
+      const attempt = runtime.budget.remaining >= 4
+        ? await bulkSetAdjustments(runtime.supabase, calls, chatData.assumptions ?? [], runtime.chatRequest)
+        : null;
+      if (attempt?.error === "adjustment_request_conflict") {
+        return { errorStatus: 409, errorMessage: "This idempotency key belongs to a different request." };
+      }
+      if (runtime.userId && (attempt?.receipt || attempt?.error === "unconfirmed_adjustment_write")) {
+        invalidateUserCache(runtime.userId);
+      }
+      const toolOutcomes: ChatToolOutcome[] = calls.map((call) => {
+        const { callId, name } = call;
+        const saved = attempt?.outputs.get(call);
+        if (saved) return { callId, name, status: "success", result: saved.output };
+        if (!attempt || attempt.receipt) {
+          return { callId, name, status: "skipped", reason: attempt ? "previous_receipt_recovered" : "request_lookup_limit" };
+        }
+        return { callId, name, status: "failed", reason: attempt.error ?? "invalid_adjustment" };
+      });
+      console.log(JSON.stringify({ stage: "execute_tools", outcomes: toolOutcomes.map(({ callId, name, status }) => ({ callId, name, status })) }));
+      if (attempt?.error === "unconfirmed_adjustment_write") {
+        return { toolOutcomes, errorStatus: 503, errorMessage: "The adjustment outcome is unconfirmed. Retry with the same idempotency key." };
+      }
+      return {
+        toolOutcomes,
+        reply: attempt?.receipt ? adjustmentReceipt(attempt.receipt)
+          : attempt ? "No adjustments were saved. Check the plan item, values, and date ranges."
+            : "No adjustments were started before the lookup limit. Retry with the same idempotency key.",
+      };
     }
 
     const allReadOnly = calls.every((c) => isReadOnlyTool(c.name));
