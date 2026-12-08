@@ -209,9 +209,10 @@ test("a chat adjustment batch uses one replacement RPC and returns committed ran
   let requests = 0;
   const supabase = {
     from() { assert.fail("The adjustment path must use a single RPC"); },
-    async rpc(name, { p_rows }) {
+    async rpc(name, { p_rows, p_operation_id }) {
       requests++;
-      assert.equal(name, "replace_chat_adjustments");
+      assert.equal(name, "execute_chat_adjustment_operation");
+      assert.match(p_operation_id, /^[0-9a-f-]{36}$/);
       assert.equal(p_rows.length, 2);
       assert.equal(p_rows[0].end_month, "2027-01-01");
       assert.ok(p_rows.every((row) => !Object.hasOwn(row, "user_id")));
@@ -224,8 +225,49 @@ test("a chat adjustment batch uses one replacement RPC and returns committed ran
 
   const failure = await bulkSetAdjustments({
     ...supabase,
-    rpc: async () => ({ data: null, error: { message: "constraint violation" } }),
+    rpc: async () => ({ data: null, error: { message: "constraint violation" }, status: 409 }),
   }, calls, []);
   assert.equal(failure.outputs.size, 0);
-  assert.equal(failure.error, "constraint violation");
+  assert.equal(failure.error, "adjustment_write_rejected");
+});
+test("lost adjustment response is recovered from the durable outcome without a second write", async () => {
+  const { bulkSetAdjustments } = await import("../src/lib/chatBulk");
+  const call = { name: "set_adjustment", args: { assumption_key: "rent", mode: "pause", start_month: "2026-12-01" } };
+  let recordedId: string;
+  let committedRows: unknown[];
+  const calls: string[] = [];
+  const result = await bulkSetAdjustments({
+    async rpc(name, args) {
+      calls.push(name);
+      if (name === "execute_chat_adjustment_operation") {
+        recordedId = args.p_operation_id;
+        committedRows = args.p_rows;
+        throw new Error("connection lost after commit");
+      }
+      assert.equal(args.p_operation_id, recordedId);
+      return { data: committedRows, error: null };
+    },
+  }, [call], []);
+  assert.deepEqual(calls, ["execute_chat_adjustment_operation", "get_chat_adjustment_operation"]);
+  assert.equal(result.outputs.get(call).output.success, true);
+});
+
+test("an unresolved adjustment is reconciled before replay and stops after two write attempts", async () => {
+  const { bulkSetAdjustments } = await import("../src/lib/chatBulk");
+  const call = { name: "set_adjustment", args: { assumption_key: "rent", mode: "pause", start_month: "2026-12-01" } };
+  const requests: Array<{ name: string; id: string }> = [];
+  const result = await bulkSetAdjustments({
+    async rpc(name, args) {
+      requests.push({ name, id: args.p_operation_id });
+      if (name === "get_chat_adjustment_operation") return { data: null };
+      return { error: { message: "gateway timeout" }, status: 504 };
+    },
+  }, [call], []);
+  assert.deepEqual(requests.map(({ name }) => name), [
+    "execute_chat_adjustment_operation", "get_chat_adjustment_operation",
+    "execute_chat_adjustment_operation", "get_chat_adjustment_operation",
+  ]);
+  assert.equal(new Set(requests.map(({ id }) => id)).size, 1);
+  assert.equal(result.outputs.size, 0);
+  assert.equal(result.error, "unconfirmed_adjustment_write");
 });

@@ -419,6 +419,10 @@ export async function executeChatToolCalls(params: {
         case "set_adjustment": {
           const bulkOut = bulkAdj.outputs.get(functionCall);
           if (!bulkOut) {
+            if (bulkAdj.error === "adjustment_write_rejected") {
+              fallbackReply = "The database rejected that adjustment. The batch was not saved.";
+              break;
+            }
             fallbackReply = bulkAdj.error
               ? "I couldn't confirm the final state of that adjustment."
               : "I couldn't understand that adjustment \u2014 please specify the assumption, whether it's an override, pause, or delta, and the date range.";

@@ -19,6 +19,8 @@
 
 ## Make mutations safe to resume
 
+Adjustment batches now have a durable operation ID and can recover a lost Supabase response within the same Worker invocation. See the [v007 report](../../reports/v007.md) for scope and remaining verification.
+
 - [ ] On resume, execute the exact previously approved tool names and validated arguments from the pending record. Recheck ownership and current domain constraints. Require fresh approval if the action must change.
 - [ ] Give each mutation a stable operation ID with database-enforced uniqueness. Commit the financial write and durable execution outcome in one database transaction, or use an equivalent database-enforced idempotency mechanism. A Supabase PostgreSQL RPC is one implementation option. Verify retries and concurrent resumes cannot duplicate writes, including members of bulk batches.
 - [ ] Recover committed outcomes from the database independently of graph checkpoints. Verify that if a write commits and checkpoint persistence fails, retry returns the recorded outcome and invalidates affected caches without reapplying the write.

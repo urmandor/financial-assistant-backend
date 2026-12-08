@@ -17,6 +17,35 @@ export async function bulkSetEscalationRules(supabase, calls, userId) {
   }
   return { outputs: out };
 }
+// One original write, at most one replay, and a lookup after each ambiguous response.
+async function executeAdjustmentOperation(supabase, rows) {
+  const operationId = crypto.randomUUID();
+  const args = { p_operation_id: operationId, p_rows: rows };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { data, error, status } = await supabase.rpc("execute_chat_adjustment_operation", args);
+      if (!error && Array.isArray(data)) return { data };
+      // A database or PostgREST rejection with a definitive client status did not commit.
+      if (attempt === 0 && error && status >= 400 && status < 500 && status !== 408) {
+        return { error: "adjustment_write_rejected" };
+      }
+    } catch {
+      // The server may have committed before the transport failed.
+    }
+
+    try {
+      const { data, error } = await supabase.rpc("get_chat_adjustment_operation", {
+        p_operation_id: operationId,
+      });
+      if (!error && Array.isArray(data)) return { data };
+      if (error || data !== null) break;
+    } catch {
+      break;
+    }
+  }
+  return { error: "unconfirmed_adjustment_write" };
+}
+
 var VALID_MODES = ["override", "pause", "delta"];
 export async function bulkSetAdjustments(supabase, calls, assumptions2) {
   const out = new Map();
@@ -34,10 +63,8 @@ export async function bulkSetAdjustments(supabase, calls, assumptions2) {
     plan.push({ call, row: { assumption_key: key, mode, value, start_month: start, end_month: end, reason: a.reason ? String(a.reason) : null } });
   }
   if (plan.length === 0) return { outputs: out };
-  const { data, error } = await supabase.rpc("replace_chat_adjustments", {
-    p_rows: plan.map(({ row }) => row),
-  });
-  if (error || !Array.isArray(data)) return { outputs: out, error: error?.message ?? "Invalid adjustment response" };
+  const { data, error } = await executeAdjustmentOperation(supabase, plan.map(({ row }) => row));
+  if (!data) return { outputs: out, error };
 
   for (const p of plan) {
     const current = data.filter((row) => row.assumption_key === p.row.assumption_key)
