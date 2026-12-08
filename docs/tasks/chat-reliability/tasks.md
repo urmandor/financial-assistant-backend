@@ -27,6 +27,8 @@ Chat requests can carry a client request key to replay a saved reply across invo
 
 ## Bound tool loops and retries
 
+- [x] Release a keyed chat claim after a failure before write dispatch. Verify the same request can retry and a request with possible writes stays protected. See the [v011 report](../../reports/v011.md).
+
 - [x] Enforce a hard per-invocation limit on model and tool steps. Verify repeated identical calls and alternating tool calls stop within that limit and return a useful reply, including when cached reads consume no subrequests.
 - [ ] Bound automatic attempts to retry or resume a mutation. Reuse the original operation ID across attempts, and reconcile an uncertain outcome against the durable database record before attempting another write. Verify that concurrent resumes, repeated failures, and checkpoint loss cannot duplicate the mutation or retry indefinitely. When attempts are exhausted, report the last confirmed outcome or that it remains unresolved.
 

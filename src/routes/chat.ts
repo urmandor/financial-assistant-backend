@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { invokeChatGraph } from "../lib/chatGraph";
 import { adjustmentReceipt, findAdjustmentRequest } from "../lib/chatAdjustmentRequest";
-import { beginChatRequest, CHAT_REQUEST_KEY, chatRequestFingerprint, finishChatRequest } from "../lib/chatRequest";
+import { beginChatRequest, CHAT_REQUEST_KEY, chatRequestFingerprint, finishChatRequest, updateChatRequestExecution } from "../lib/chatRequest";
 import { invalidateUserCache } from "../lib/userCache";
 import { buildChatHistory } from "../lib/chatHistory";
 import { getGenAI } from "../lib/gemini";
@@ -28,6 +28,8 @@ chat.post("/", async (c) => {
 async function handleChat(c: any, budget: RequestBudget) {
   const tStart = Date.now();
   const key = c.req.header("Idempotency-Key");
+  let releaseBeforeWrite: (() => Promise<boolean>) | undefined;
+  let beforeWrite: (() => Promise<void>) | undefined;
   try {
     const token = c.get("token");
     const userId = c.get("userId");
@@ -72,17 +74,30 @@ async function handleChat(c: any, budget: RequestBudget) {
         }, 202);
       }
     }
+    if (chatRequest && executionId) {
+      releaseBeforeWrite = () => updateChatRequestExecution(supabase, "release_chat_request", chatRequest.id, executionId);
+      beforeWrite = async () => {
+        // From here on, only receipt recovery is safe.
+        if (!await updateChatRequestExecution(supabase, "mark_chat_request_write", chatRequest.id, executionId)) {
+          throw new Error("Cannot confirm chat write ownership");
+        }
+        releaseBeforeWrite = undefined;
+      };
+    }
     const genai = getGenAI(c.env.GEMINI_API_KEY);
     const now = new Date();
 
     const tGraph = Date.now();
     const finalState = await invokeChatGraph(
       { userMessage, history },
-      { supabase, genai, userId, now, budget, chatRequest }
+      { supabase, genai, userId, now, budget, chatRequest, beforeWrite }
     );
     const graph_ms = Date.now() - tGraph;
 
     if (finalState.errorStatus) {
+      if (finalState.errorStatus >= 500 && await releaseBeforeWrite?.()) {
+        return c.json({ error: "Chat stopped before any write. Retry with the same idempotency key." }, 503);
+      }
       return c.json({ error: finalState.errorMessage ?? "Internal server error" }, finalState.errorStatus);
     }
 
@@ -107,7 +122,12 @@ async function handleChat(c: any, budget: RequestBudget) {
     return c.json({ reply });
   } catch (err) {
     console.error("Chat execution error");
-    if (key) return c.json({ error: "The chat outcome is unconfirmed. Retry with the same idempotency key." }, 503);
+    if (key) {
+      const released = await releaseBeforeWrite?.();
+      const error = released ? "Chat stopped before any write. Retry with the same idempotency key."
+        : "The chat outcome is unconfirmed. Retry with the same idempotency key.";
+      return c.json({ error }, 503);
+    }
     if (isSubrequestError(err)) return c.json({ reply: LIMIT_REPLY });
     return c.json({ error: "Internal server error" }, 500);
   }

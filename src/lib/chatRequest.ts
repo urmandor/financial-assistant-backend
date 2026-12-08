@@ -31,6 +31,17 @@ export async function beginChatRequest(supabase, request: ChatRequestIdentity, e
   return { status: "unavailable" };
 }
 
+export async function updateChatRequestExecution(
+  supabase, action: "mark_chat_request_write" | "release_chat_request", id: string, executionId: string
+): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.rpc(action, { p_request_id: id, p_execution_id: executionId });
+    return !error && data === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function finishChatRequest(supabase, id: string, executionId: string, reply: string): Promise<boolean> {
   try {
     const result = await supabase.rpc("finish_chat_request", {

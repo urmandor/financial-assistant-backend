@@ -48,6 +48,7 @@ export type ChatGraphRuntime = {
   budget: RequestBudget;
   readResults?: Map<string, { output: unknown }>;
   chatRequest?: ChatRequestIdentity;
+  beforeWrite?: () => Promise<void>;
 };
 
 const ChatGraphState = Annotation.Root({
@@ -592,7 +593,9 @@ function buildCompiledChatGraph() {
     if (runtime.chatRequest && excluded.length === 0 && state.toolOutcomes.length === 0 &&
       calls.every((call) => call.name === "set_adjustment")) {
       runtime.readResults?.clear();
-      const attempt = runtime.budget.remaining >= 4
+      const enoughBudget = runtime.budget.remaining >= (runtime.beforeWrite ? 5 : 4);
+      if (enoughBudget) await runtime.beforeWrite?.();
+      const attempt = enoughBudget
         ? await bulkSetAdjustments(runtime.supabase, calls, chatData.assumptions ?? [], runtime.chatRequest)
         : null;
       if (attempt?.error === "adjustment_request_conflict") {
@@ -629,7 +632,10 @@ function buildCompiledChatGraph() {
       runtime.budget.remaining >= 6 &&
       Boolean(state.chatSession);
 
-    if (!allReadOnly) runtime.readResults?.clear();
+    if (!allReadOnly) {
+      await runtime.beforeWrite?.();
+      runtime.readResults?.clear();
+    }
     const tExec = Date.now();
     const outcome = await executeChatToolCalls({
       supabase: runtime.supabase,

@@ -322,7 +322,7 @@ test("POST /api/chat replays completed general requests and recovers pending adj
   assert.equal((await request(requestMessage)).status, 503);
 });
 
-test("concurrent copies of an ordinary keyed chat request execute once and replay the reply", async (context) => {
+test("a pre-write failure releases the key, then concurrent retries execute once and replay", async (context) => {
   const { Hono } = await import("hono");
   const { default: chat } = await import("../src/routes/chat");
   let executionId: string;
@@ -341,6 +341,7 @@ test("concurrent copies of an ordinary keyed chat request execute once and repla
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.hostname !== "example.supabase.co") {
       modelCalls++;
+      if (modelCalls === 1) return Response.json({ error: { code: 400, message: "test model failure" } }, { status: 400 });
       modelStarted.resolve();
       await finishModel.promise;
       return Response.json({ candidates: [{
@@ -356,6 +357,11 @@ test("concurrent copies of an ordinary keyed chat request execute once and repla
       return Response.json({ status: "started" });
     }
     if (url.pathname.endsWith("/get_chat_adjustment_request")) return Response.json(null);
+    if (url.pathname.endsWith("/release_chat_request")) {
+      assert.equal(args.p_execution_id, executionId);
+      executionId = undefined;
+      return Response.json(true);
+    }
     assert.equal(url.pathname, "/rest/v1/rpc/finish_chat_request");
     assert.equal(args.p_execution_id, executionId);
     savedReply = args.p_reply;
@@ -370,6 +376,10 @@ test("concurrent copies of an ordinary keyed chat request execute once and repla
     body: JSON.stringify({ message: "hi" }),
   }, { SUPABASE_URL: "https://example.supabase.co", SUPABASE_KEY: "test-key", GEMINI_API_KEY: "test-gemini-key" });
 
+  const failed = await request();
+  assert.equal(failed.status, 503);
+  assert.match((await failed.json()).error, /before any write/);
+  assert.equal(executionId, undefined);
   const first = request();
   await Promise.race([modelStarted.promise, first.then(() => assert.fail("Chat returned before the model started"))]);
   try {
@@ -381,7 +391,7 @@ test("concurrent copies of an ordinary keyed chat request execute once and repla
   assert.equal(original.status, 200);
   assert.equal((await original.json()).reply, "Hi, how can I help?");
   assert.deepEqual(await (await request()).json(), { reply: "Hi, how can I help?" });
-  assert.equal(modelCalls, 1);
+  assert.equal(modelCalls, 2);
 });
 
 test("keyed and unkeyed adjustment requests are offered the same tools", async () => {
