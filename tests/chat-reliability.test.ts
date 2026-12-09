@@ -149,6 +149,37 @@ test("an ambiguous bulk escalation response produces one outcome per call withou
   assert.deepEqual(result.outcomes.map((outcome) => outcome.status), ["failed", "failed"]);
   assert.match(result.reply, /couldn't confirm/);
 });
+test("a partial mutation receipt confirms only the successful call", async () => {
+  let summaries = 0;
+  const result = await executeChatToolCalls({
+    supabase: {
+      from(table: string) {
+        if (table === "assumptions") {
+          return { delete: () => ({ eq: async () => ({ error: { message: "database rejected removal" } }) }) };
+        }
+        assert.equal(table, "budgets");
+        return { upsert: () => ({ select: () => ({ single: async () => ({ error: null }) }) }) };
+      },
+    },
+    genai: { models: { generateContent() { summaries++; return { text: "Both changes were made." }; } } },
+    now: new Date("2026-12-07T00:00:00Z"),
+    budget: new RequestBudget(10),
+    chatData: {},
+    userMessage: "Set a food budget and remove an assumption.",
+    functionCalls: [
+      { name: "set_budget", callId: "1:1", args: { category: "Food", monthly_limit: 500 } },
+      { name: "remove_assumption", callId: "1:2", args: { key: "missing" } },
+    ],
+  });
+  assert.deepEqual(result.outcomes.map(({ callId, status }) => [callId, status]), [
+    ["1:1", "success"], ["1:2", "failed"],
+  ]);
+  assert.match(result.reply, /set budget: done/);
+  assert.doesNotMatch(result.reply, /remove assumption: done/);
+  assert.match(result.reply, /database rejected removal/);
+  assert.equal(summaries, 0);
+});
+
 test("alternating cached reads stop when the graph disables tools", async () => {
   let modelSteps = 0;
   let queries = 0;

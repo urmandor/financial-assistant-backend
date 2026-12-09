@@ -599,7 +599,10 @@ function buildCompiledChatGraph() {
         ? await bulkSetAdjustments(runtime.supabase, calls, chatData.assumptions ?? [], runtime.chatRequest)
         : null;
       if (attempt?.error === "adjustment_request_conflict") {
-        return { errorStatus: 409, errorMessage: "This idempotency key belongs to a different request." };
+        const toolOutcomes: ChatToolOutcome[] = calls.map(({ callId, name }) => ({
+          callId, name, status: "rejected", reason: "adjustment_request_conflict",
+        }));
+        return { toolOutcomes, errorStatus: 409, errorMessage: "This idempotency key belongs to a different request." };
       }
       if (runtime.userId && (attempt?.receipt || attempt?.error === "unconfirmed_adjustment_write")) {
         invalidateUserCache(runtime.userId);

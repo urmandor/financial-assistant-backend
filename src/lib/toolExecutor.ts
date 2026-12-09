@@ -1059,6 +1059,12 @@ export async function executeChatToolCalls(params: {
         ? "The lookup reached this request's limit."
         : "I couldn't confirm the outcome of this action.";
     }
+    const resultIndex = executedCalls.indexOf(functionCall);
+    if (resultIndex >= 0 && functionResults[resultIndex]?.output?.success === false) {
+      executedCalls.splice(resultIndex, 1);
+      const [failedResult] = functionResults.splice(resultIndex, 1);
+      fallbackReply = typeof failedResult.output.error === "string" ? failedResult.output.error : FALLBACK_TOOL_ERROR_REPLY;
+    }
     if (!executedCalls.includes(functionCall)) {
       failures.set(functionCall, fallbackReply ?? FALLBACK_TOOL_ERROR_REPLY);
     } else if (readKey !== undefined && functionResults.at(-1)?.output?.success !== false) {
@@ -1138,6 +1144,12 @@ export async function executeChatToolCalls(params: {
   const withNote = (text5: string) =>
     skippedCalls.length > 0 ? `${text5}\n\n${partialReport(executedCalls, skippedCalls)}` : text5;
 
+  const fallbackSummary = () => [
+    actionReceipt(outcomes),
+    readOnlyFallback(executedCalls, functionResults),
+    ...new Set(failures.values()),
+  ].filter(Boolean).join("\n\n") || FALLBACK_TOOL_ERROR_REPLY;
+
   if (functionCalls.some((call) => !isReadOnlyTool(call.name)) && (failures.size || skippedCalls.length || hasExcludedCalls)) {
     return {
       executedCalls,
@@ -1146,11 +1158,7 @@ export async function executeChatToolCalls(params: {
       outcomes,
       skippedCalls,
       fallbackReply,
-      reply: withNote([
-        actionReceipt(executedCalls, functionResults),
-        readOnlyFallback(executedCalls, functionResults),
-        ...new Set(failures.values()),
-      ].filter(Boolean).join("\n\n")),
+      reply: withNote(fallbackSummary()),
     };
   }
 
@@ -1175,9 +1183,7 @@ export async function executeChatToolCalls(params: {
       outcomes,
       skippedCalls,
       fallbackReply,
-      reply: withNote(
-        reply || fallbackReply || readOnlyFallback(executedCalls, functionResults) || actionReceipt(executedCalls, functionResults)
-      ),
+      reply: withNote(reply || fallbackSummary()),
     };
   } catch (confirmErr) {
     console.error("Function result confirmation error:");
@@ -1188,9 +1194,7 @@ export async function executeChatToolCalls(params: {
       outcomes,
       skippedCalls,
       fallbackReply,
-      reply: withNote(
-        fallbackReply ?? readOnlyFallback(executedCalls, functionResults) ?? actionReceipt(executedCalls, functionResults)
-      ),
+      reply: withNote(fallbackSummary()),
     };
   }
 }

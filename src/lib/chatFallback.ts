@@ -1,3 +1,6 @@
+import type { ChatToolOutcome } from "./chatTypes";
+import { isReadOnlyTool } from "./toolRegistry";
+
 var LONG_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 var formatMonthLabel2 = (iso) => {
   const [year, month] = iso.split("-").map(Number);
@@ -61,13 +64,12 @@ export function readOnlyFallback(calls, results) {
   const rows2 = (out?.monthly ?? []).filter((m) => wanted.size === 0 || wanted.has(m.month.slice(0, 7)));
   return projectionFallback(rows2);
 }
-export function actionReceipt(calls, results) {
-  const lines = calls.map((fc, i) => {
-    const out = results[i]?.output ?? {};
-    const name = String(fc.name ?? "action").replace(/_/g, " ");
-    const label2 = name.charAt(0).toUpperCase() + name.slice(1);
-    return out.success === false ? `- ${label2}: failed (${String(out.error ?? "unknown error")})` : `- ${label2}: done`;
+export function actionReceipt(outcomes: ChatToolOutcome[]) {
+  const lines = outcomes.flatMap((outcome) => {
+    if (outcome.status !== "success" || isReadOnlyTool(outcome.name)) return [];
+    const name = outcome.name.replace(/_/g, " ");
+    const result = outcome.result as { apply_error?: string; plan_impact?: { summary?: string } } | null;
+    return [`- ${name}: done.`, result?.apply_error, result?.plan_impact?.summary].filter(Boolean);
   });
-  return `I ran the following but could not write a summary:
-${lines.join("\n")}`;
+  return lines.length ? `Confirmed changes:\n${lines.join("\n")}` : null;
 }

@@ -7,9 +7,10 @@
 
 ## Record and report outcomes
 
-- [ ] Give every tool call a structured result with its call ID, tool name, and one status: `success`, `failed`, `skipped`, or `rejected`. Include an appropriate result or reason. Apply the same contract to reads and mutations, with one outcome per call even in a bulk write.
+- [x] Give every tool call a structured result with its call ID, tool name, and one status: `success`, `failed`, `skipped`, or `rejected`. Include an appropriate result or reason. Apply the same contract to reads and mutations, with one outcome per call even in a bulk write. See the [v012 report](../../reports/v012.md).
 - [x] Return a usable partial reply when an all-read batch executes some calls, skips others, and ends the loop. Verify the reply identifies skipped work.
 - [ ] Ground mutation receipts and final chat replies in confirmed outcomes. Verify failed, skipped, rejected, and unconfirmed mutations cannot be reported as successful. Treat an uncertain write as unresolved until reconciled.
+  - [x] Generate partial mutation receipts from confirmed outcomes and verify a mixed success and failure batch bypasses model confirmation.
 
 ## Cache reads and invalidate after writes
 

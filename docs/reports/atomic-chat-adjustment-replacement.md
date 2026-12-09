@@ -1,0 +1,7 @@
+# v003 · Atomic chat adjustment replacement
+
+- Chat sends adjustment replacements in one call to `replace_chat_adjustments`. PostgreSQL deletes matching rows and inserts replacements within the same transaction. The function scopes rows to the authenticated caller, runs with caller privileges, and serializes chat replacements for that user. Duplicate targets in one batch are rejected before writes.
+- Apply [the migration](../../database/replace-chat-adjustments.sql) after the multi-user and authenticated-grants migrations, before running the updated backend against that database.
+- Eight synthetic chat regression tests passed, including the single-RPC path and the failed response path. Repository-wide typecheck still reports baseline errors. No diagnostics were reported in the two changed TypeScript source files.
+- Live Supabase migration, rollback, and two-user isolation checks remain pending. Test with a synthetic existing adjustment and a second replacement that violates a database constraint. Verify the original row survives and the batch inserts no rows. Verify successful replacement and matching targets owned by two users separately.
+- Durable operation IDs and recovery after an ambiguous commit remain open.
